@@ -385,13 +385,32 @@ def metric_card(label, value, note=""):
     <div class="metric-value">{value}</div><div class="metric-note">{note}</div></div>""",
                 unsafe_allow_html=True)
 
+
 def resource_image(url):
     if url and url.startswith(("https://", "http://")):
-        st.image(url, use_container_width=True)
+        try:
+            import requests
+            from PIL import Image
+            from io import BytesIO
+
+            response = requests.get(
+                url,
+                headers={"User-Agent": "Mozilla/5.0"},
+                timeout=15
+            )
+            response.raise_for_status()
+
+            img = Image.open(BytesIO(response.content))
+            st.image(img, use_container_width=True)
+
+        except Exception:
+            st.warning("Image could not be loaded. Please use another image URL.")
     else:
-        st.markdown('<div style="height:125px;background:#EDF3FC;border-radius:12px;display:flex;'
-                    'align-items:center;justify-content:center;font-size:42px;">📦</div>',
-                    unsafe_allow_html=True)
+        st.markdown(
+            '<div style="height:125px;background:#EDF3FC;border-radius:12px;'
+            'display:flex;align-items:center;justify-content:center;font-size:42px;">📦</div>',
+            unsafe_allow_html=True
+        )
 
 
 # -------------------- SHARE RESOURCE --------------------
