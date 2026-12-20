@@ -341,28 +341,17 @@ def login_screen():
                         st.error("Invalid email or password.")
 
             # ---------------- SIGNUP TAB ----------------
+            
+            # ---------------- SIGNUP TAB ----------------
             with tab_signup:
 
-                name = st.text_input(
-                    "Full name",
-                    key="signup_name"
-                )
-
-                new_email = st.text_input(
-                    "Email address",
-                    key="signup_email"
-                )
-
+                name = st.text_input("Full name", key="signup_name")
+                new_email = st.text_input("Email address", key="signup_email")
                 new_password = st.text_input(
-                    "Create password",
-                    type="password",
-                    key="signup_password"
+                    "Create password", type="password", key="signup_password"
                 )
-
                 confirm = st.text_input(
-                    "Confirm password",
-                    type="password",
-                    key="signup_confirm"
+                    "Confirm password", type="password", key="signup_confirm"
                 )
 
                 if st.button(
@@ -398,33 +387,46 @@ def login_screen():
                                 )
                             )
 
-                            st.success("Account created successfully! Please log in with your email and password.")
+                            # Website success message
+                            st.success(
+                                "Account created successfully! Welcome to ShareCircle!"
+                            )
+
+                            # Save notification in website
+                            notify(
+                                uid,
+                                "Welcome to ShareCircle! We are happy to have you in our community."
+                            )
+
+                            # Send welcome email
                             send_email(
-                                                    new_email.strip().lower(),
-                                                   "Welcome to ShareCircle!",
-                                                     f"""Hi {name.strip()},
-                            
-                                                   Welcome to ShareCircle!
-                            
-                                                    Your account has been created successfully.
-                                                    Start sharing resources and helping your community.
-                            
-                                                     Thank you,
-                                                    ShareCircle Team"""
-                                                      )
+                                new_email.strip().lower(),
+                                "Welcome to ShareCircle!",
+                                f"""Hi {name.strip()},
+
+Welcome to ShareCircle!
+
+Your account has been created successfully.
+Start sharing resources and helping your community.
+
+Thank you,
+ShareCircle Team"""
+                            )
+
                             st.session_state.show_forgot = False
 
                         except sqlite3.IntegrityError:
                             st.error("This email is already registered.")
 
-    st.write("")
 
-    st.markdown(
-        "<center style='color:#8994A8;font-size:12px;'>"
-        "ShareCircle · Share more. Waste less. 🌱"
-        "</center>",
-        unsafe_allow_html=True
-    )
+                            st.write("")
+
+                            st.markdown(
+                                                            "<center style='color:#8994A8;font-size:12px;'>"
+                                                              "ShareCircle · Share more. Waste less. 🌱"
+                                                                 "</center>",
+                                                                   unsafe_allow_html=True
+                                                                       )
 
 
 # -------------------- DASHBOARD HELPERS --------------------
