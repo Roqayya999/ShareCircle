@@ -96,7 +96,7 @@ def notify(user_id, message):
 
 init_db()
 
-def send_email(to_email, subject, body):
+def send_email(to_email, subject, body, reply_to=None):
     try:
         sender = st.secrets["email"]["sender"]
         app_password = st.secrets["email"]["password"].replace(" ", "")
@@ -105,6 +105,10 @@ def send_email(to_email, subject, body):
         msg["Subject"] = subject
         msg["From"] = sender
         msg["To"] = to_email
+
+        if reply_to:
+            msg["Reply-To"] = reply_to
+
         msg.set_content(body)
 
         with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=20) as server:
@@ -340,9 +344,8 @@ def login_screen():
                     else:
                         st.error("Invalid email or password.")
 
-            # ---------------- SIGNUP TAB ----------------
-            
-            # ---------------- SIGNUP TAB ----------------
+          
+           
             with tab_signup:
 
                 name = st.text_input("Full name", key="signup_name")
@@ -387,19 +390,16 @@ def login_screen():
                                 )
                             )
 
-                            # Website success message
                             st.success(
                                 "Account created successfully! Welcome to ShareCircle!"
                             )
 
-                            # Save notification in website
                             notify(
                                 uid,
                                 "Welcome to ShareCircle! We are happy to have you in our community."
                             )
 
-                            # Send welcome email
-                            send_email(
+                            email_sent = send_email(
                                 new_email.strip().lower(),
                                 "Welcome to ShareCircle!",
                                 f"""Hi {name.strip()},
@@ -413,20 +413,29 @@ Thank you,
 ShareCircle Team"""
                             )
 
+                            if email_sent:
+                                st.success(
+                                    "Welcome email sent successfully! Please check your inbox."
+                                )
+                            else:
+                                st.error(
+                                    "Account created, but welcome email could not be sent."
+                                )
+
                             st.session_state.show_forgot = False
 
                         except sqlite3.IntegrityError:
                             st.error("This email is already registered.")
 
+                st.write("")
 
-                            st.write("")
+                st.markdown(
+                    "<center style='color:#8994A8;font-size:12px;'>"
+                    "ShareCircle · Share more. Waste less. 🌱"
+                    "</center>",
+                    unsafe_allow_html=True
+                )
 
-                            st.markdown(
-                                                            "<center style='color:#8994A8;font-size:12px;'>"
-                                                              "ShareCircle · Share more. Waste less. 🌱"
-                                                                 "</center>",
-                                                                   unsafe_allow_html=True
-                                                                       )
 
 
 # -------------------- DASHBOARD HELPERS --------------------
@@ -549,21 +558,26 @@ def explore_page():
                                 (owner_id,),
                                 one=True
                             )
+                            requester_email = query(
+                            "SELECT email FROM users WHERE id=?",
+                             (st.session_state.user_id,),
+                              one=True
+                              )
+                            if owner_email and requester_email:
+                             send_email(
+        owner_email[0],
+        "New Borrow Request - ShareCircle",
+        f"""Hi,
 
-                            if owner_email:
-                                send_email(
-                                    owner_email[0],
-                                    "New Borrow Request - ShareCircle",
-                                    f"""Hi {owner},
+You have received a new borrow request from
+{st.session_state.user_name}.
 
-{st.session_state.user_name} has requested your resource: {title}.
+Please log in to ShareCircle to view the request.
 
-Message: {message or 'No message added.'}
-
-Please log in to ShareCircle to review the request.
-
-ShareCircle Team"""
-                                )
+Thank you,
+ShareCircle Team""",
+        requester_email[0]
+    )
 
                             st.success("Request sent to the owner.")
                             st.rerun()
