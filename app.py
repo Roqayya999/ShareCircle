@@ -3,6 +3,8 @@ import streamlit as st
 import sqlite3
 import hashlib
 from datetime import datetime
+import smtplib
+from email.message import EmailMessage
 
 DB_NAME = "sharecircle.db"
 
@@ -94,6 +96,26 @@ def notify(user_id, message):
 
 init_db()
 
+def send_email(to_email, subject, body):
+    try:
+        sender = st.secrets["email"]["sender"]
+        app_password = st.secrets["email"]["password"].replace(" ", "")
+
+        msg = EmailMessage()
+        msg["Subject"] = subject
+        msg["From"] = sender
+        msg["To"] = to_email
+        msg.set_content(body)
+
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=20) as server:
+            server.login(sender, app_password)
+            server.send_message(msg)
+
+        return True
+
+    except Exception as e:
+        st.warning(f"Email could not be sent: {e}")
+        return False
 
 # -------------------- DESIGN --------------------
 st.markdown("""
@@ -299,6 +321,19 @@ def login_screen():
                         st.session_state.user_name = user[1]
                         st.session_state.user_email = user[2]
                         st.session_state.user_role = user[4]
+                        st.session_state.login_success = True
+                        welcome_exists = query(
+                        "SELECT id FROM notifications WHERE user_id=? AND message=?",
+                         (user[0], "Welcome to ShareCircle! We are happy to have you in our community."),
+                          one=True
+                          )
+
+                        if not welcome_exists:
+                         notify(
+                         user[0],
+                        "Welcome to ShareCircle! We are happy to have you in our community."
+                           )
+                      
 
                         st.rerun()
 
@@ -364,6 +399,19 @@ def login_screen():
                             )
 
                             st.success("Account created successfully! Please log in with your email and password.")
+                            send_email(
+                                                    new_email.strip().lower(),
+                                                   "Welcome to ShareCircle!",
+                                                     f"""Hi {name.strip()},
+                            
+                                                   Welcome to ShareCircle!
+                            
+                                                    Your account has been created successfully.
+                                                    Start sharing resources and helping your community.
+                            
+                                                     Thank you,
+                                                    ShareCircle Team"""
+                                                      )
                             st.session_state.show_forgot = False
 
                         except sqlite3.IntegrityError:
@@ -494,54 +542,210 @@ def explore_page():
                                     (rid,st.session_state.user_id,owner_id,message.strip(),"Pending",
                                      datetime.now().isoformat(timespec="seconds")))
                             notify(owner_id, f"{st.session_state.user_name} requested your resource: {title}")
+                            owner_email = query(
+                                "SELECT email FROM users WHERE id=?",
+                                (owner_id,),
+                                one=True
+                            )
+
+                            if owner_email:
+                                send_email(
+                                    owner_email[0],
+                                    "New Borrow Request - ShareCircle",
+                                    f"""Hi {owner},
+
+{st.session_state.user_name} has requested your resource: {title}.
+
+Message: {message or 'No message added.'}
+
+Please log in to ShareCircle to review the request.
+
+ShareCircle Team"""
+                                )
+
                             st.success("Request sent to the owner.")
                             st.rerun()
+
 
 
 # -------------------- BORROW REQUESTS --------------------
 def requests_page():
     st.title("Borrow requests")
-    incoming, outgoing = st.tabs(["Requests received","Requests sent"])
+
+    incoming, outgoing = st.tabs(["Requests received", "Requests sent"])
+
     with incoming:
-        rows = query("""SELECT b.id,b.message,b.status,b.created_at,r.title,u.name
-                        FROM borrow_requests b JOIN resources r ON b.resource_id=r.id
-                        JOIN users u ON b.requester_id=u.id WHERE b.owner_id=? ORDER BY b.id DESC""",
-                     (st.session_state.user_id,))
-        if not rows: st.info("You have not received any requests yet.")
-        for rid,msg,status,created,title,person in rows:
+        rows = query("""
+            SELECT b.id, b.message, b.status, b.created_at,
+                   r.title, u.name, u.email
+            FROM borrow_requests b
+            JOIN resources r ON b.resource_id = r.id
+            JOIN users u ON b.requester_id = u.id
+            WHERE b.owner_id = ?
+            ORDER BY b.id DESC
+        """, (st.session_state.user_id,))
+
+        if not rows:
+            st.info("You have not received any requests yet.")
+
+        for rid, msg, status, created, title, person, requester_email in rows:
+
             with st.container(border=True):
-                st.markdown(f"**{title}**  ·  Request from **{person}**")
+                st.markdown(f"**{title}** · Request from **{person}**")
                 st.write(msg or "No message added.")
                 st.caption(f"{status} · {created[:16].replace('T',' ')}")
+
                 if status == "Pending":
-                    a,b = st.columns(2)
-                    if a.button("Approve",key=f"approve_{rid}",type="primary",use_container_width=True):
-                        execute("UPDATE borrow_requests SET status='Approved' WHERE id=?",(rid,))
-                        notify(query("SELECT requester_id FROM borrow_requests WHERE id=?",(rid,),one=True)[0],
-                               f"Your request for {title} was approved.")
-                        st.rerun()
-                    if b.button("Reject",key=f"reject_{rid}",use_container_width=True):
-                        execute("UPDATE borrow_requests SET status='Rejected' WHERE id=?",(rid,))
-                        requester = query("SELECT requester_id FROM borrow_requests WHERE id=?",(rid,),one=True)[0]
-                        notify(requester,f"Your request for {title} was rejected.")
-                        st.rerun()
-                elif status == "Approved":
-                    if st.button("Mark as returned",key=f"returned_{rid}"):
-                        execute("UPDATE borrow_requests SET status='Returned' WHERE id=?",(rid,))
+                    a, b = st.columns(2)
+
+                    # APPROVE
+                    if a.button(
+                        "Approve",
+                        key=f"approve_{rid}",
+                        type="primary",
+                        use_container_width=True
+                    ):
+                        resource = query(
+                            "SELECT resource_id FROM borrow_requests WHERE id=?",
+                            (rid,),
+                            one=True
+                        )
+
+                        if resource:
+                            resource_id = resource[0]
+
+                            available = query(
+                                "SELECT id FROM resources WHERE id=? AND status='Available'",
+                                (resource_id,),
+                                one=True
+                            )
+
+                            if available:
+                                execute(
+                                    "UPDATE resources SET status='Borrowed' WHERE id=?",
+                                    (resource_id,)
+                                )
+
+                                execute(
+                                    "UPDATE borrow_requests SET status='Approved' WHERE id=?",
+                                    (rid,)
+                                )
+
+                                # Reject other pending requests
+                                execute(
+                                    """UPDATE borrow_requests
+                                       SET status='Rejected'
+                                       WHERE resource_id=? AND id!=? AND status='Pending'""",
+                                    (resource_id, rid)
+                                )
+
+                                send_email(
+                                    requester_email,
+                                    "Borrow Request Approved - ShareCircle",
+                                    f"""Hi {person},
+
+Your request for "{title}" has been approved!
+
+Please log in to ShareCircle for more details.
+
+ShareCircle Team"""
+                                )
+
+                                st.success("Request approved! Product is now unavailable.")
+                                st.rerun()
+
+                            else:
+                                st.warning("This product is no longer available.")
+                                st.rerun()
+
+                    # REJECT
+                    if b.button(
+                        "Reject",
+                        key=f"reject_{rid}",
+                        use_container_width=True
+                    ):
+                        execute(
+                            "UPDATE borrow_requests SET status='Rejected' WHERE id=?",
+                            (rid,)
+                        )
+
+                        send_email(
+                            requester_email,
+                            "Borrow Request Update - ShareCircle",
+                            f"""Hi {person},
+
+Your request for "{title}" was not approved.
+
+You can explore other available resources on ShareCircle.
+
+ShareCircle Team"""
+                        )
+
                         st.rerun()
 
+                elif status == "Approved":
+                    if st.button(
+                        "Mark as returned",
+                        key=f"returned_{rid}"
+                    ):
+                        resource = query(
+                            "SELECT resource_id FROM borrow_requests WHERE id=?",
+                            (rid,),
+                            one=True
+                        )
+
+                        execute(
+                            "UPDATE borrow_requests SET status='Returned' WHERE id=?",
+                            (rid,)
+                        )
+
+                        if resource:
+                            execute(
+                                "UPDATE resources SET status='Available' WHERE id=?",
+                                (resource[0],)
+                            )
+
+                        send_email(
+                            requester_email,
+                            "Product Returned - ShareCircle",
+                            f"""Hi {person},
+
+The resource "{title}" has been marked as returned.
+
+Thank you for using ShareCircle!
+
+ShareCircle Team"""
+                        )
+
+                        st.success("Product returned and available again!")
+                        st.rerun()
+
+    # OUTGOING REQUESTS
     with outgoing:
-        rows = query("""SELECT b.id,b.message,b.status,b.created_at,r.title,u.name
-                        FROM borrow_requests b JOIN resources r ON b.resource_id=r.id
-                        JOIN users u ON b.owner_id=u.id WHERE b.requester_id=? ORDER BY b.id DESC""",
-                     (st.session_state.user_id,))
-        if not rows: st.info("You have not sent any requests yet.")
-        for rid,msg,status,created,title,owner in rows:
+        rows = query("""
+            SELECT b.id, b.message, b.status, b.created_at,
+                   r.title, u.name
+            FROM borrow_requests b
+            JOIN resources r ON b.resource_id = r.id
+            JOIN users u ON b.owner_id = u.id
+            WHERE b.requester_id = ?
+            ORDER BY b.id DESC
+        """, (st.session_state.user_id,))
+
+        if not rows:
+            st.info("You have not sent any requests yet.")
+
+        for rid, msg, status, created, title, owner in rows:
             with st.container(border=True):
                 st.markdown(f"**{title}**")
-                st.caption(f"Owner: {owner} · {status} · {created[:16].replace('T',' ')}")
-                if msg: st.write(msg)
+                st.caption(
+                    f"Owner: {owner} · {status} · "
+                    f"{created[:16].replace('T',' ')}"
+                )
 
+                if msg:
+                    st.write(msg)
+   
 
 # -------------------- MY RESOURCES --------------------
 def my_resources_page():
@@ -569,6 +773,10 @@ def notifications_page():
     if not rows: st.info("You're all caught up. Notifications will appear here.")
     for nid,message,is_read,created in rows:
         with st.container(border=True):
+            if message.startswith("Welcome to ShareCircle"):
+             st.markdown("💜 **ShareCircle Admin**")
+            else:
+             st.markdown("🔔 **ShareCircle Notification**")
             st.markdown(("🔵 " if not is_read else "⚪ ") + message)
             st.caption(created[:16].replace("T"," "))
             if not is_read and st.button("Mark as read",key=f"read_{nid}"):
@@ -643,6 +851,8 @@ def admin_page():
 if "user_id" not in st.session_state:
     login_screen()
     st.stop()
+    st.success(f"Welcome back, {st.session_state.user_name}! 👋")
+    st.session_state.login_success = False
 
 uid = st.session_state.user_id
 role = st.session_state.user_role
